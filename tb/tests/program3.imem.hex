@@ -1,0 +1,19 @@
+// =====================================================================
+//  program3.imem.hex
+// ---------------------------------------------------------------------
+//  Exercises EOR (new), ADDI, SUBI, plus a STUR/LDUR round-trip of the
+//  XOR result. Validates:
+//    * EOR ALU op (new ALU_XOR encoding).
+//    * I-type sign-extension for both add and sub of a small positive
+//      imm12 (0x100 — top bit clear, so sign-extension = zero-extension).
+//    * Round-trip integrity: STUR then LDUR returns the same bytes.
+// =====================================================================
+@0
+F84003E1   // 0x00: LDUR X1, [XZR, #0x00]   ; X1 = 0xFF00FF00FF00FF00
+F84083E2   // 0x04: LDUR X2, [XZR, #0x08]   ; X2 = 0x00FF00FF00FF00FF
+CA020023   // 0x08: EOR  X3, X1, X2         ; X3 = X1 ^ X2 = 0xFFFF...
+91040024   // 0x0C: ADDI X4, X1, #0x100     ; X4 = X1 + 0x100
+D1040085   // 0x10: SUBI X5, X4, #0x100     ; X5 = X4 - 0x100 = X1
+F80103E3   // 0x14: STUR X3, [XZR, #0x10]   ; MEM[0x10] = X3
+F84103E6   // 0x18: LDUR X6, [XZR, #0x10]   ; X6 = MEM[0x10] (= X3)
+14000000   // 0x1C: B .                     ; halt

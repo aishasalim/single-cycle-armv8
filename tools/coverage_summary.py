@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""
+coverage_summary.py - Aggregate per-test [COV] blocks into a coverage report.
+
+The testbench prints a block like
+
+    [COV] === <test> (cycles=<N>) ===
+    [COV] cov.op.LDUR=<N>
+    [COV] cov.alu.ADD=<N>
+    ...
+    [COV] === end ===
+
+at the end of every test. This script scrapes one or more results/*.log
+files, accumulates per-bin counts across the whole regression, and
+emits a Markdown coverage report.
+
+Usage:
+    python3 tools/coverage_summary.py results/*.log
+    python3 tools/coverage_summary.py results/*.log --out docs/COVERAGE.md
+
+The report contains:
+    1. A "coverage at a glance" summary: % of bins hit per group.
+    2. A per-bin hit table for each group (opcode, ALU op, sign-ext
+       mode, branch outcome, memory, writeback, destination register),
+       with both the regression-wide total and a HIT/MISS marker.
+    3. Per-test contribution columns (which tests touched each bin),
+       so it's obvious which tests are pulling the weight in each group
+       and where additional stimulus would help.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from collections import OrderedDict, defaultdict
+from datetime import datetime
+from pathlib import Path
+
+# =====================================================================
+#  Bin catalogues — must stay in sync with tb/coverage/cpu_cov.sv
+# =====================================================================
+
+OPCODE_BINS = [
+    "LDUR", "STUR", "ADDREG", "SUBREG", "ANDREG", "ORRREG", "EORREG",
+    "LSLV", "LSRV", "ADDI", "SUBI", "B", "CBZ", "MOVZ", "NOP", "OTHER",
+]
+
+ALU_BINS = [
+    "AND", "OR", "XOR", "ADD", "SUB", "PASSB", "LSL", "LSR",
+]
+
+SE_BINS = [
+    "SE_I", "SE_D", "SE_B", "SE_CB", "SE_MOVZ", "SE_NONE",
+]
+
+BR_BINS = [
+    "B_TAKEN", "CBZ_TAKEN", "CBZ_NOT_TAKEN", "NO_BRANCH",
+]
+
+MEM_BINS = [
+    "LOAD", "STORE", "NEITHER",
+]
+
+WB_BINS = [
+    "FROM_ALU", "FROM_MEM", "NO_WRITE",
+]
+
+DST_BINS = [f"X{i}" for i in range(32)]
+
+# `OTHER` is a probe bin: it should ALWAYS be 0 — any non-zero count
+# is a decoder hole. We exclude it from the coverage-% denominator so
+# we don't reward an unimplemented-opcode hit as "good coverage."
+COVERAGE_DENOM_EXCLUDE = {("op", "OTHER")}
+
+GROUPS = OrderedDict([
+    ("op",  ("Opcode",            OPCODE_BINS)),
+    ("alu", ("ALU op",            ALU_BINS)),
+    ("se",  ("Sign-ext mode",     SE_BINS)),
+    ("br",  ("Branch outcome",    BR_BINS)),
+    ("mem", ("Memory access",     MEM_BINS)),
+    ("wb",  ("Writeback path",    WB_BINS)),
+    ("dst", ("Destination reg",   DST_BINS)),
+])
+
+# =====================================================================
+#  Log scraping
+# =====================================================================
+
+# Per-line format: [COV] cov.<group>.<bin>=<count>
+_LINE_RE = re.compile(r'^\[COV\] cov\.([a-z]+)\.([A-Za-z0-9_]+)=(\d+)\s*$')
+_HEADER_RE = re.compile(r'^\[COV\] === (\S+) \(cycles=(\d+)\) ===\s*$')
+
+
+def parse_log(path: Path) -> tuple[str, int, dict[tuple[str, str], int]]:
+    """Return (test_name, cycles, {(group, bin): count})."""
+    test_name = path.stem
+    cycles = 0
+    counts: dict[tuple[str, str], int] = {}
+    in_block = False
+    for line in path.read_text(errors="replace").splitlines():
+        m = _HEADER_RE.match(line)
+        if m:
+            test_name, cycles = m.group(1), int(m.group(2))
+            in_block = True
+            continue
+        if not in_block:
+            continue
+        if line.strip() == "[COV] === end ===":
+            in_block = False
+            continue
+        m = _LINE_RE.match(line)
+        if m:
+            counts[(m.group(1), m.group(2))] = int(m.group(3))
+    return test_name, cycles, counts
+
+
+# =====================================================================
+#  Report rendering
+# =====================================================================
+
+def render_report(per_test: list[tuple[str, int, dict[tuple[str, str], int]]],
+                  source_paths: list[Path]) -> str:
+    """Build the Markdown report from per-test scrape results."""
+    # ----- Accumulate totals -----
+    totals: dict[tuple[str, str], int] = defaultdict(int)
+    test_hits: dict[tuple[str, str], list[str]] = defaultdict(list)
+    total_cycles = 0
+    for test_name, cycles, counts in per_test:
+        total_cycles += cycles
+        for key, val in counts.items():
+            totals[key] += val
+            if val > 0:
+                test_hits[key].append(test_name)
+
+    # ----- Per-group coverage % -----
+    def group_coverage(gkey: str, bins: list[str]) -> tuple[int, int]:
+        denom = sum(1 for b in bins if (gkey, b) not in COVERAGE_DENOM_EXCLUDE)
+        hit = sum(1 for b in bins
+                  if (gkey, b) not in COVERAGE_DENOM_EXCLUDE
+                  and totals[(gkey, b)] > 0)
+        return hit, denom
+
+    lines: list[str] = []
+    push = lines.append
+
+    push("# Functional Coverage Report")
+    push("")
+    push(f"_Generated by `tools/coverage_summary.py` "
+         f"on {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} "
+         f"from {len(source_paths)} log file(s)._")
+    push("")
+    push(f"**Regression total:** {len(per_test)} tests, {total_cycles} cycles "
+         f"sampled by the SystemVerilog collector "
+         f"(`tb/coverage/cpu_cov.sv`).")
+    push("")
+
+    # ----- Coverage-at-a-glance table -----
+    push("## Coverage at a glance")
+    push("")
+    push("| Group              | Bins hit | Total bins | Coverage |")
+    push("|--------------------|---------:|-----------:|---------:|")
+    overall_hit = 0
+    overall_denom = 0
+    for gkey, (gname, bins) in GROUPS.items():
+        hit, denom = group_coverage(gkey, bins)
+        overall_hit += hit
+        overall_denom += denom
+        pct = (100.0 * hit / denom) if denom else 0.0
+        push(f"| {gname:<18} | {hit:>8} | {denom:>10} | {pct:>6.1f}% |")
+    if overall_denom:
+        push(f"| **Overall**        | **{overall_hit}** | **{overall_denom}** | "
+             f"**{100.0 * overall_hit / overall_denom:.1f}%** |")
+    push("")
+    push("> Coverage % is "
+         "(non-zero bins) / (total bins excluding the diagnostic "
+         "`op.OTHER` bin). 100% in a group means every supported "
+         "encoding / control configuration in that category fired "
+         "at least once across the regression.")
+    push("")
+
+    # ----- Per-group detail tables -----
+    for gkey, (gname, bins) in GROUPS.items():
+        push(f"## {gname} — `cov.{gkey}.*`")
+        push("")
+        push("| Bin | Total hits | Status | Tests covering this bin |")
+        push("|-----|-----------:|:------:|-------------------------|")
+        for b in bins:
+            count = totals[(gkey, b)]
+            if (gkey, b) in COVERAGE_DENOM_EXCLUDE:
+                status = "—"  # diagnostic bin: zero is expected, non-zero is a bug
+                if count > 0:
+                    status = "**BUG**"
+            else:
+                status = "HIT " if count > 0 else "MISS"
+            who = ", ".join(test_hits[(gkey, b)]) or "_(none)_"
+            push(f"| `{b}` | {count} | {status} | {who} |")
+        push("")
+
+    # ----- Per-test cycle table -----
+    push("## Per-test cycle budget")
+    push("")
+    push("| Test | Cycles |")
+    push("|------|-------:|")
+    for test_name, cycles, _ in sorted(per_test, key=lambda t: t[0]):
+        push(f"| `{test_name}` | {cycles} |")
+    push(f"| **Total** | **{total_cycles}** |")
+    push("")
+
+    # ----- Holes + interpretation -----
+    holes = []
+    for gkey, (gname, bins) in GROUPS.items():
+        for b in bins:
+            if (gkey, b) in COVERAGE_DENOM_EXCLUDE:
+                continue
+            if totals[(gkey, b)] == 0:
+                holes.append((gkey, gname, b))
+    push("## Coverage holes & interpretation")
+    push("")
+    if not holes:
+        push("- _No coverage holes:_ every supported bin in every group "
+             "fired at least once across the regression. This is the "
+             "expected steady state of the project; if `make coverage` "
+             "ever drops below 100%, the diff identifies exactly which "
+             "stimulus disappeared.")
+    else:
+        push("The following bins are not exercised by the current "
+             "regression. They are not test failures — they are gaps "
+             "to plug with new stimulus.")
+        push("")
+        for gkey, gname, b in holes:
+            push(f"- **{gname}.`{b}`** — no test in the regression hits this bin.")
+        push("")
+        push(
+            "Suggested next stimulus to close these:\n"
+            "  - any `dst.X*` registers never used → add a small permutation\n"
+            "    test that writes through them in turn.\n"
+            "  - `op.OTHER` is a diagnostic bin: it should always be 0.\n"
+            "  - everything else is real coverage; add an instruction\n"
+            "    to one of the focused tests or write a new edge case.\n"
+        )
+    push("")
+
+    # ----- Diagnostic check on op.OTHER -----
+    other_count = totals[("op", "OTHER")]
+    if other_count != 0:
+        push("> ⚠️  `op.OTHER` fired **{0} times**. This means the "
+             "regression executed an instruction the coverage collector "
+             "could not classify — a decoder hole. Inspect the "
+             "corresponding `.imem.hex` or RTL change.".format(other_count))
+        push("")
+
+    return "\n".join(lines)
+
+
+# =====================================================================
+#  CLI
+# =====================================================================
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[1])
+    ap.add_argument("logs", nargs="+", type=Path,
+                    help="result log files (typically results/*.log)")
+    ap.add_argument("-o", "--out", type=Path, default=None,
+                    help="write Markdown report here (default: stdout)")
+    args = ap.parse_args(argv)
+
+    per_test = []
+    for log in args.logs:
+        if not log.exists():
+            print(f"coverage_summary.py: missing log {log}", file=sys.stderr)
+            return 1
+        test_name, cycles, counts = parse_log(log)
+        if not counts:
+            print(f"coverage_summary.py: {log} contains no [COV] block "
+                  f"(was the test killed before end-of-test?)",
+                  file=sys.stderr)
+            continue
+        per_test.append((test_name, cycles, counts))
+
+    if not per_test:
+        print("coverage_summary.py: no [COV] blocks found in any log", file=sys.stderr)
+        return 1
+
+    report = render_report(per_test, args.logs)
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(report + "\n")
+        print(f"[cov]   wrote {args.out}  ({len(per_test)} tests, "
+              f"{sum(c for _, c, _ in per_test)} cycles)")
+    else:
+        sys.stdout.write(report)
+        sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

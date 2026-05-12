@@ -1,0 +1,30 @@
+// =====================================================================
+//  edge_xzr.imem.hex  --  XZR (X31) architectural invariants
+// ---------------------------------------------------------------------
+//  Goal: prove the XZR contract holds no matter what the program tries
+//  to do.
+//     * Writes targeting X31 must be architecturally invisible.
+//       (The storage cell may flip, but every subsequent READ of X31
+//       must return 0 through the regfile read-mux.)
+//     * Reads of X31 must always yield 0, even after an attempted
+//       write, on BOTH read ports.
+//     * STUR through XZR must store 0 (since the read-port returns 0).
+//
+//  This test also exercises SVA A8 / A9 (XZR-on-port-{A,B}-is-zero) on
+//  every cycle that an X31 reference flows through.
+//
+//  Instructions covered: LDUR, ADDI, ADD, SUB, AND, ORR, STUR
+// =====================================================================
+@0
+F84003E1   // 0x00: LDUR X1,  [XZR, #0]            ; X1 = pattern A
+F84083E2   // 0x04: LDUR X2,  [XZR, #8]            ; X2 = pattern B
+9104003F   // 0x08: ADDI X31, X1, #0x100           ; attempt to *write* XZR
+8B1F03E3   // 0x0C: ADD  X3,  XZR, XZR             ; X3 = 0 + 0 = 0
+8B0103E4   // 0x10: ADD  X4,  XZR, X1              ; X4 = 0 + X1 = X1
+8B1F0025   // 0x14: ADD  X5,  X1,  XZR             ; X5 = X1 + 0 = X1
+CB1F0026   // 0x18: SUB  X6,  X1,  XZR             ; X6 = X1 - 0 = X1
+8A1F0027   // 0x1C: AND  X7,  X1,  XZR             ; X7 = X1 & 0  = 0
+AA0203E8   // 0x20: ORR  X8,  XZR, X2              ; X8 = 0 | X2  = X2
+F80103FF   // 0x24: STUR X31, [XZR, #0x10]         ; MEM[0x10] = 0 (XZR read)
+F84103E9   // 0x28: LDUR X9,  [XZR, #0x10]         ; X9 = MEM[0x10] = 0
+14000000   // 0x2C: B .                            ; halt

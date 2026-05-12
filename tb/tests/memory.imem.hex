@@ -1,0 +1,25 @@
+// =====================================================================
+//  memory.imem.hex  --  LDUR / STUR access patterns
+// ---------------------------------------------------------------------
+//  Goal: exercise the data-memory path in patterns the regression
+//  doesn't otherwise cover.
+//    * Multiple LDURs from distinct positive offsets.
+//    * STUR + LDUR round-trip at two addresses.
+//    * Base-register LDUR with a negative imm9 offset (signed).
+//    * STUR with non-XZR base register.
+//    * Overwrite + reload of the same byte slot.
+//
+//  Instructions covered: LDUR, STUR, ADDI (for base pointer)
+// =====================================================================
+@0
+F84003E1   // 0x00: LDUR X1, [XZR, #0x00]     ; X1 = pattern A
+F84083E2   // 0x04: LDUR X2, [XZR, #0x08]     ; X2 = pattern B
+F80183E1   // 0x08: STUR X1, [XZR, #0x18]     ; MEM[0x18] = X1
+F80203E2   // 0x0C: STUR X2, [XZR, #0x20]     ; MEM[0x20] = X2
+F84183E3   // 0x10: LDUR X3, [XZR, #0x18]     ; X3 = MEM[0x18]   (round-trip)
+F84203E4   // 0x14: LDUR X4, [XZR, #0x20]     ; X4 = MEM[0x20]   (round-trip)
+910083E5   // 0x18: ADDI X5, XZR, #0x20       ; X5 = 0x20 (base pointer)
+F85F80A6   // 0x1C: LDUR X6, [X5, #-8]        ; X6 = MEM[X5 - 8] = MEM[0x18]
+F80000A5   // 0x20: STUR X5, [X5, #0]         ; MEM[X5] = X5     (overwrite)
+F84203E7   // 0x24: LDUR X7, [XZR, #0x20]     ; X7 = MEM[0x20]   (reload overwrite)
+14000000   // 0x28: B .                       ; halt

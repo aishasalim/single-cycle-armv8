@@ -1,0 +1,23 @@
+// =====================================================================
+//  program4.imem.hex
+// ---------------------------------------------------------------------
+//  Exercises LSLV / LSRV — the data-processing 2-source variants of
+//  left/right logical shift, with shift amount taken from a register.
+//
+//  Encoding (ARMv8):
+//      LSLV: 1001 1010 110m mmmm 0010 00nn nnnd dddd
+//      LSRV: 1001 1010 110m mmmm 0010 01nn nnnd dddd
+//      bits[31:21] = 10011010110 (shared opcode)
+//      bits[15:10] = 001000 (LSLV) or 001001 (LSRV)  -- op2 sub-decode
+//
+//  Validates:
+//    * Shared OPCODE_SHIFT decode with op2 discrimination in control.
+//    * ALU_LSL / ALU_LSR with shift amount taken from BusB[5:0].
+//    * Round-trip independence of LSLV and LSRV (operands unchanged).
+// =====================================================================
+@0
+F84003E1   // 0x00: LDUR X1, [XZR, #0x00]   ; X1 = 0xFFFFFFFFFFFFFFFF
+F84083E2   // 0x04: LDUR X2, [XZR, #0x08]   ; X2 = 4 (shift amount)
+9AC22023   // 0x08: LSLV X3, X1, X2         ; X3 = X1 << 4 = ...FFFF0
+9AC22424   // 0x0C: LSRV X4, X1, X2         ; X4 = X1 >> 4 = 0FFFFF...
+14000000   // 0x10: B .                     ; halt

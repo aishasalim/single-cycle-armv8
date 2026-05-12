@@ -1,0 +1,31 @@
+// =====================================================================
+//  program1.imem.hex
+// ---------------------------------------------------------------------
+//  Exercises LDUR, ORR, AND, CBZ, ADD, SUB, B, STUR.
+//
+//  Loads five constants from DMEM, builds a mask 0xF = 0x5 | 0xA,
+//  AND-masks the low nibble of a big constant (=> 0xF), then loops:
+//    while (X12 != 0) { X13 += X9; X12 -= X9; }
+//  resulting in X13 = 0xF after 15 iterations. Stores X13 to MEM[0x20]
+//  then reloads it. Architectural halt (B .) parks PC at the tail.
+//
+//  $readmemh format: one 32-bit instruction per line. The leading @0
+//  marks address 0 explicitly so $readmemh treats subsequent words as
+//  a partial load (silences the "not enough words" warning that fires
+//  when an un-anchored short file is read into a larger memory).
+// =====================================================================
+@0
+F84003E9   // 0x000: LDUR  X9,  [XZR, #0x00]   ; X9  = 1
+F84083EA   // 0x004: LDUR  X10, [XZR, #0x08]   ; X10 = 0xA
+F84103EB   // 0x008: LDUR  X11, [XZR, #0x10]   ; X11 = 0x5
+F84183EC   // 0x00C: LDUR  X12, [XZR, #0x18]   ; X12 = big constant
+F84203ED   // 0x010: LDUR  X13, [XZR, #0x20]   ; X13 = 0
+AA0B014A   // 0x014: ORR   X10, X10, X11       ; X10 = 0xF (mask)
+8A0A018C   // 0x018: AND   X12, X12, X10       ; X12 = 0xF (low nibble)
+B400008C   // 0x01C: CBZ   X12, +0x10          ; loop entry
+8B0901AD   // 0x020: ADD   X13, X13, X9        ; X13 += 1
+CB09018C   // 0x024: SUB   X12, X12, X9        ; X12 -= 1
+17FFFFFD   // 0x028: B     -0x0C               ; back to CBZ
+F80203ED   // 0x02C: STUR  X13, [XZR, #0x20]   ; store loop count
+F84203ED   // 0x030: LDUR  X13, [XZR, #0x20]   ; reload (probes MemtoReg)
+14000000   // 0x034: B .                       ; architectural halt

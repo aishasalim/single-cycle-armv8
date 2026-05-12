@@ -1,0 +1,29 @@
+// =====================================================================
+//  branch.imem.hex  --  CBZ + B PC-flow verification
+// ---------------------------------------------------------------------
+//  Goal: exercise every branch path observable from architectural
+//  state.
+//    Phase 1  loop counter using CBZ-taken-on-exit + B-backward in body
+//    Phase 2  CBZ-not-taken (falls through)
+//    Phase 3  B forward over a block of dead code (must be skipped)
+//
+//  Expected PC trail:
+//    0x00, 0x04, 0x08, then 4 trips through {0x0C, 0x10, 0x14, 0x18},
+//    then 0x0C (CBZ X1 taken → 0x1C), 0x1C, 0x20, 0x24, 0x2C, 0x2C.
+//    0x28 must NEVER be visited (it's the B-forward target for SKIP).
+//
+//  Instructions covered: LDUR, ADD, ADDI, SUB, CBZ, B
+// =====================================================================
+@0
+F84003E1   // 0x00: LDUR X1, [XZR, #0x00]     ; X1 = 3 (loop counter)
+F84083E9   // 0x04: LDUR X9, [XZR, #0x08]     ; X9 = 1 (step)
+8B1F03E3   // 0x08: ADD  X3, XZR, XZR         ; X3 = 0 (accumulator init)
+B4000081   // 0x0C: CBZ  X1, +4               ; if X1==0 jump to 0x1C
+8B090063   // 0x10: ADD  X3, X3, X9           ; X3 += 1 (body)
+CB090021   // 0x14: SUB  X1, X1, X9           ; X1 -= 1 (body)
+17FFFFFD   // 0x18: B    -3                   ; back to 0x0C (loop)
+B4000043   // 0x1C: CBZ  X3, +2               ; X3 != 0, falls through
+91010BE4   // 0x20: ADDI X4, XZR, #0x42       ; X4 = 0x42 (untaken-CBZ path)
+14000002   // 0x24: B    +2                   ; jump forward to 0x2C
+91003FE4   // 0x28: ADDI X4, XZR, #0xFF       ; (dead code, MUST NOT execute)
+14000000   // 0x2C: B .                       ; halt

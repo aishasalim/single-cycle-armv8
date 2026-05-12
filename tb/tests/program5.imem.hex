@@ -1,0 +1,24 @@
+// =====================================================================
+//  program5.imem.hex
+// ---------------------------------------------------------------------
+//  Validates that NOP and CMP are architecturally invisible:
+//    * NOP   (0xD503201F, ARMv8 HINT) — control decodes via OPCODE_HINT
+//            and leaves every output at its safe-default (no writes).
+//    * CMP Xn, Xm  is the alias  `SUBS XZR, Xn, Xm`. Hits OPCODE_SUBREG
+//            (bit 29 = '?' in the casez pattern matches both SUB and
+//            SUBS), computes Xn - Xm, then "writes" to X31 — but the
+//            register file's read mux forces BusA/BusB from X31 to 0,
+//            so XZR remains zero from a software-observable POV.
+//
+//  The program loads a pattern, runs NOPs and a CMP, then reloads the
+//  same pattern; if NOP/CMP perturbed state, the final architectural
+//  picture would differ from the expected snapshot.
+// =====================================================================
+@0
+F84003E1   // 0x00: LDUR X1, [XZR, #0x00]   ; X1 = pattern
+F84083E2   // 0x04: LDUR X2, [XZR, #0x08]   ; X2 = same pattern
+D503201F   // 0x08: NOP                     ; HINT
+D503201F   // 0x0C: NOP                     ; HINT
+EB02003F   // 0x10: CMP X1, X2 (SUBS XZR..) ; X1==X2 so result is 0
+F84003E3   // 0x14: LDUR X3, [XZR, #0x00]   ; X3 = pattern (last real op)
+14000000   // 0x18: B .                     ; halt

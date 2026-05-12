@@ -1,0 +1,25 @@
+// =====================================================================
+//  program1.dmem.hex
+// ---------------------------------------------------------------------
+//  Initial data memory contents for program1. Stored big-endian:
+//  the byte at offset N is bits [(7-N%8)*8 + 7 : (7-N%8)*8] of the
+//  64-bit word at that 8-byte slot.
+//
+//    MEM[0x00] = 0x0000000000000001   (loop step / counter add)
+//    MEM[0x08] = 0x000000000000000A   (mask half)
+//    MEM[0x10] = 0x0000000000000005   (mask half)
+//    MEM[0x18] = 0x0FFBEA7DEADBEEFF   (big constant; AND with 0xF = 0xF)
+//    MEM[0x20] = 0x0000000000000000   (counter target / STUR slot)
+//
+//  $readmemh @<addr> syntax sets the next byte-address to load.
+// =====================================================================
+@00
+00 00 00 00 00 00 00 01
+@08
+00 00 00 00 00 00 00 0A
+@10
+00 00 00 00 00 00 00 05
+@18
+0F FB EA 7D EA DB EE FF
+@20
+00 00 00 00 00 00 00 00

@@ -1,0 +1,25 @@
+# --- macOS ------------------------------------------------------------
+.DS_Store
+
+# --- Build artifacts --------------------------------------------------
+build/
+results/
+*.vcd
+*.fst
+SingleCycleProc
+
+# --- Assembler outputs ------------------------------------------------
+# .imem.hex / .dmem.hex are checked in (so users without Python can run
+# the regression unchanged); .lst files are debug-only and ignored.
+tb/tests/*.lst
+
+# --- Editor caches ----------------------------------------------------
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# --- Python (for tools/) ----------------------------------------------
+__pycache__/
+*.pyc
+.venv/

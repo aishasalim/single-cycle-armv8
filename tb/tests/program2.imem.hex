@@ -1,0 +1,24 @@
+// =====================================================================
+//  program2.imem.hex
+// ---------------------------------------------------------------------
+//  Exercises LDUR/STUR + ORR, plus XZR-immutability sanity checks.
+//
+//  Loads two halves of a 64-bit value out of DMEM, ORR's them into one
+//  word, stores the combined word to MEM[0x28], then reloads it. Along
+//  the way, ADD/SUB with XZR are used to verify XZR semantics
+//  (architectural state of X9 must be preserved by `ADD X9,X9,XZR`).
+//
+//  $readmemh format: one 32-bit instruction per line. The leading @0
+//  marks address 0 explicitly so $readmemh treats subsequent words as
+//  a partial load (silences the "not enough words" warning).
+// =====================================================================
+@0
+F84303E9   // 0x000: LDUR  X9,  [XZR, #0x30]   ; X9  = 0x12345678_00000000
+F84383EA   // 0x004: LDUR  X10, [XZR, #0x38]   ; X10 = 0x00000000_9abcdef0
+AA0A0129   // 0x008: ORR   X9,  X9,  X10        ; X9  = 0x12345678_9abcdef0
+F80283E9   // 0x00C: STUR  X9,  [XZR, #0x28]   ; MEM[0x28] = X9
+8B1F012B   // 0x010: ADD   X11, X9,  XZR        ; X11 = X9
+CB09016B   // 0x014: SUB   X11, X11, X9         ; X11 = 0
+8B1F0129   // 0x018: ADD   X9,  X9,  XZR        ; X9 unchanged
+F84283EA   // 0x01C: LDUR  X10, [XZR, #0x28]   ; X10 = reload of MEM[0x28]
+14000000   // 0x020: B .                        ; architectural halt

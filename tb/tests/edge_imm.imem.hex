@@ -1,0 +1,32 @@
+// =====================================================================
+//  edge_imm.imem.hex  --  Boundary immediate values
+// ---------------------------------------------------------------------
+//  Goal: exercise the sign-extension code paths at the edges of their
+//  legal range.
+//
+//  imm9 (LDUR/STUR), 9-bit signed: [-256, +255]
+//     * 0x000 = 0          (mid-zero)
+//     * 0x0F8 = +248       (positive boundary, 8-aligned)
+//     * 0x100 = -256       (most-negative, sign bit only)
+//     * 0x108 = -248       (off-most-negative, 8-aligned)
+//
+//  imm12 (ADDI/SUBI): max-safe value 0x7FF (top bit = 0, so sign-ext
+//  is a positive 11-bit value). Going to 0x800 would sign-extend
+//  negative in this teaching model — see docs/ARCHITECTURE.md.
+//
+//  SUBI XZR, #1 yields 0 - 1 = -1, i.e. 0xFFFF_FFFF_FFFF_FFFF, which
+//  is the easiest way to materialise an all-ones register without
+//  MOVZ.
+//
+//  Instructions covered: ADDI, SUBI, LDUR
+// =====================================================================
+@0
+910803E2   // 0x00: ADDI X2, XZR, #0x200       ; X2 = 0x200 (base pointer)
+F8400043   // 0x04: LDUR X3, [X2, #0]          ; X3 = MEM[0x200]
+F84F8044   // 0x08: LDUR X4, [X2, #248]        ; X4 = MEM[0x2F8]  (max +imm9)
+F8500045   // 0x0C: LDUR X5, [X2, #-256]       ; X5 = MEM[0x100]  (min -imm9)
+F8508046   // 0x10: LDUR X6, [X2, #-248]       ; X6 = MEM[0x108]
+911FFFE7   // 0x14: ADDI X7, XZR, #0x7FF       ; X7 = 0x7FF  (max-safe imm12)
+D10007E8   // 0x18: SUBI X8, XZR, #0x001       ; X8 = 0 - 1 = -1
+910004E9   // 0x1C: ADDI X9, X7, #1            ; X9 = 0x800  (sum stays safe)
+14000000   // 0x20: B .                        ; halt
